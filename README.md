@@ -242,6 +242,135 @@ myportofolio_mobile/
 ## Pertanyaan Reflektif
 
 
+## 1. `@JsonSerializable(fieldRename: FieldRename.snake)` dan `@JsonKey(includeToJson: false)`
+
+### Mengapa dipakai?
+
+**`fieldRename: FieldRename.snake`**
+Backend Django/DRF memakai konvensi `snake_case` (`project_url`, `created_at`), sedangkan Dart memakai `camelCase` (`projectUrl`, `createdAt`). Dengan opsi ini, `json_serializable` otomatis memetakan kedua gaya penamaan tanpa harus menulis `@JsonKey(name: '...')` di setiap field. Hasilnya lebih ringkas dan lebih kecil kemungkinan salah ketik.
+
+**`@JsonKey(includeToJson: false)`**
+Field yang hanya boleh dibaca dari server (misalnya `id`, `created_at`, `owner`) tetap bisa di-*parse* lewat `fromJson`, tetapi **tidak ikut dikirim** saat `toJson()`. Payload yang dikirim hanya berisi field yang memang boleh ditulis klien.
+
+### Mengapa tidak mengirim `Map<String, dynamic>` mentah dari widget?
+
+- **Tidak ada type safety.** Salah ketik key atau salah tipe baru ketahuan saat runtime, atau malah tidak ketahuan sama sekali.
+- **Widget jadi tahu format API.** Layer UI terikat ke nama field backend. Kalau backend berubah, banyak widget harus diubah.
+- **Tidak ada satu sumber kebenaran.** Struktur data tersebar di banyak tempat, bukan terpusat di model.
+- **Logika serialisasi terduplikasi** dan sulit diuji.
+
+### Contoh *bug* yang dicegah
+
+Widget form mengirim map mentah:
+
+```dart
+ApiClient.post('/projects/', {
+  'title': title,
+  'projectUrl': url,        // salah: backend mengharapkan project_url
+});
+```
+
+Django/DRF mengabaikan key yang tidak dikenal, jadi `project_url` tersimpan kosong atau backend membalas 400 karena field wajib tidak ada. Tidak ada error di sisi Dart, jadi bug-nya sulit dilacak.
+
+Bug kedua: model yang di-`toJson()` tanpa `includeToJson: false` ikut mengirim `id`, `created_at`, dan `owner`. Di DRF, field `read_only` biasanya diabaikan diam-diam, tetapi kalau serializer-nya tidak ketat, klien bisa mencoba menimpa data yang seharusnya hanya diatur server. Dengan `includeToJson: false`, field itu tidak pernah keluar dari aplikasi.
+
+Dengan model bertipe, `Project(projectUrl: url).toJson()` selalu menghasilkan key `project_url` yang benar dan compiler langsung menolak kalau nama field salah.
+
+---
+
+## 2. `Future` di `initState()` dan `ApiException` vs `null`
+
+### Mengapa `Future` untuk `FutureBuilder` dibuat di `initState()`?
+
+`build()` bisa dipanggil berkali-kali: saat `setState`, saat parent rebuild, saat keyboard muncul, saat rotasi layar atau ganti tema. Kalau `Future` dibuat langsung di `build()`:
+
+```dart
+FutureBuilder(future: api.fetchProjects(), ...)  // dibuat ulang tiap rebuild
+```
+
+setiap rebuild membuat `Future` baru, sehingga request HTTP dikirim ulang, UI kembali ke *loading* (berkedip), dan beban jaringan ikut naik. Dalam kasus terburuk bisa jadi loop tak berujung.
+
+Dengan menyimpannya di *state* dan membuatnya sekali di `initState()`:
+
+```dart
+late Future<List<Project>> _projects;
+
+@override
+void initState() {
+  super.initState();
+  _projects = api.fetchProjects();
+}
+```
+
+`FutureBuilder` selalu memantau `Future` yang sama, sehingga request hanya sekali. Kalau perlu refresh, buat `Future` baru di dalam `setState`.
+
+### Mengapa `ApiClient` sebaiknya melempar `ApiException` dan bukan mengembalikan `null` pada respons non-2xx?
+
+- **`null` menghilangkan informasi.** UI tidak bisa membedakan 401 (belum login), 404 (tidak ditemukan), 400 (validasi gagal), 500 (error server), atau masalah jaringan.
+- **`null` bisa disalahartikan sebagai "data kosong".** Layar menampilkan daftar kosong padahal sebenarnya request gagal.
+- **Exception masuk ke `snapshot.hasError`.** `FutureBuilder` sudah punya jalur penanganan error, jadi UI bisa menampilkan pesan error dan tombol *retry*.
+- **Exception bisa membawa konteks** seperti `statusCode` dan `message` dari backend, sehingga debugging dan pesan ke pengguna lebih akurat.
+- **Tidak ada `null` yang perlu dicek di mana-mana**, dan *error handling* terpusat di satu tempat.
+
+---
+
+## 3. `SessionAuthentication` (Django) vs `TokenAuthentication` (DRF)
+
+| Aspek | `SessionAuthentication` | `TokenAuthentication` |
+|---|---|---|
+| Mekanisme | Cookie `sessionid` disimpan di browser, sesi tersimpan di server | Header `Authorization: Token <key>` pada setiap request |
+| CSRF | Wajib (cookie dikirim otomatis oleh browser) | Tidak perlu (token dikirim manual lewat header) |
+| Cocok untuk | Web berbasis browser (template Django, admin, Browsable API) | Klien non-browser seperti aplikasi mobile |
+| Penyimpanan di klien | Browser mengelola cookie otomatis | Aplikasi menyimpan token sendiri (mis. `flutter_secure_storage`) |
+
+### Mengapa `myportfolio_mobile` memakai `TokenAuthentication`?
+
+- Aplikasi Flutter **bukan browser**: tidak ada *cookie jar* dan tidak ada penanganan CSRF otomatis. Memakai session akan merepotkan karena harus mengelola cookie dan CSRF token manual.
+- Token bisa disimpan di penyimpanan aman perangkat dan dikirim eksplisit di header pada tiap request, sehingga alurnya sederhana dan stateless dari sisi klien.
+- Karena tidak memakai cookie, serangan CSRF tidak relevan untuk klien mobile.
+
+### Mengapa `SessionAuthentication` tetap diaktifkan di backend?
+
+- **Django admin dan halaman web** dari Tutorial 04/07 tetap memakai login berbasis session.
+- **Browsable API DRF** (halaman API di browser) bergantung pada session untuk login.
+- DRF mendukung **beberapa kelas autentikasi sekaligus** di `DEFAULT_AUTHENTICATION_CLASSES`. DRF mencoba berurutan, jadi web memakai session dan mobile memakai token, dengan backend yang sama.
+
+**[CEK]** Lihat `REST_FRAMEWORK['DEFAULT_AUTHENTICATION_CLASSES']` di `settings.py` backend untuk memastikan keduanya terdaftar.
+
+---
+
+## 4. Pipeline CI `.github/workflows/main.yaml`
+
+### Peran job `build` (`very_good_workflows`)
+
+Job ini memanggil *reusable workflow* dari **Very Good Workflows** (`VeryGoodOpenSource/very_good_workflows`) sebagai **gerbang kualitas kode**. Biasanya yang dijalankan di balik layar:
+
+1. **Checkout** repo dan **setup Flutter SDK**.
+2. **`flutter pub get`** untuk mengunduh dependensi.
+3. **Pemeriksaan format** (`dart format --set-exit-if-changed`), gagal jika kode belum terformat.
+4. **Analisis statis** (`flutter analyze`), gagal jika ada warning/error lint.
+5. **Menjalankan test** (`flutter test`), umumnya dengan laporan *coverage* dan batas minimum coverage.
+
+**[CEK]** Sesuaikan dengan input yang kamu set di workflow (mis. `min_coverage`, `flutter_version`, `working_directory`).
+
+### Peran job `build_apk`
+
+Job ini membangun artefak aplikasi: setup Flutter, `pub get`, men-*generate* kode, lalu `flutter build apk`. Ia dijalankan **setelah `build` lolos** (`needs: build`), sehingga APK hanya dibuat dari kode yang sudah lolos format, analisis, dan test. Hasilnya bisa diunggah sebagai artifact untuk diuji atau didistribusikan. Ini juga memastikan proyek **benar-benar bisa dikompilasi** di lingkungan bersih, bukan hanya di laptop developer.
+
+### Mengapa `*.g.dart` masuk `.gitignore` padahal CI membutuhkannya?
+
+- `*.g.dart` adalah **file hasil generate** dari `build_runner`/`json_serializable`. File itu turunan dari kode sumber (anotasi di model) dan bisa dibuat ulang kapan saja.
+- Menyimpannya di Git membuat **diff berisik**, memperbesar repo, dan sering memicu **konflik merge** pada file yang tidak ditulis manusia.
+- Prinsipnya: **yang di-commit hanya sumber, bukan hasil build.**
+
+Karena file itu tidak ada di repo, **CI yang meng-generate-nya sendiri** sebelum analisis dan build:
+
+```yaml
+- run: dart run build_runner build --delete-conflicting-outputs
+```
+
+Tanpa langkah ini, `flutter analyze` dan `flutter build` akan gagal dengan error seperti `Target of URI doesn't exist: 'xxx.g.dart'` karena baris `part 'xxx.g.dart';` merujuk ke file yang belum ada. Jadi "CI membutuhkannya" tidak berarti file harus di-commit, cukup dibuat ulang di dalam pipeline.
+
 
 ## Kontribusi
 
