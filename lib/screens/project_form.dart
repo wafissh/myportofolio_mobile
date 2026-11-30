@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import 'package:myportofolio_mobile/models/project.dart';
+import 'package:myportofolio_mobile/screens/project_list_screen.dart';
 import 'package:myportofolio_mobile/services/api_client.dart';
 import 'package:myportofolio_mobile/services/auth_state.dart';
 import 'package:myportofolio_mobile/utils/validators.dart';
@@ -17,27 +18,43 @@ class ProjectFormPage extends StatefulWidget {
 
 class _ProjectFormPageState extends State<ProjectFormPage> {
   final _formKey = GlobalKey<FormState>();
-  String _title = "";
-  String _description = "";
-  String _techStack = "";
-  String _projectUrl = "";
-  String _projectImageUrl = "";
+  final _titleController = TextEditingController();
+  final _slugController = TextEditingController();
+  final _roleController = TextEditingController();
+  final _descriptionController = TextEditingController();
+  final _thumbnailController = TextEditingController();
+  final _projectUrlController = TextEditingController();
+  bool _isFeatured = false;
+  bool _slugEdited = false;
   bool _isSubmitting = false;
 
-  String? _validateProjectUrl(String? value) {
-    final required = validateRequired(
-      value,
-      label: "Project URL",
-      maxLength: 200,
-    );
-    if (required != null) {
-      return required;
-    }
-    return validateOptionalUrl(value, label: "Project URL");
+  @override
+  void dispose() {
+    _titleController.dispose();
+    _slugController.dispose();
+    _roleController.dispose();
+    _descriptionController.dispose();
+    _thumbnailController.dispose();
+    _projectUrlController.dispose();
+    super.dispose();
   }
 
-  Future<void> _showSuccessDialog(Project project) {
-    return showDialog<void>(
+  String _slugify(String value) {
+    return value
+        .toLowerCase()
+        .trim()
+        .replaceAll(RegExp(r'[^a-z0-9]+'), '-')
+        .replaceAll(RegExp(r'^-+|-+$'), '');
+  }
+
+  void _onTitleChanged(String value) {
+    if (!_slugEdited) {
+      _slugController.text = _slugify(value);
+    }
+  }
+
+  Future<void> _showSuccessDialog(Project project) async {
+    final goToList = await showDialog<bool>(
       context: context,
       builder: (dialogContext) {
         return AlertDialog(
@@ -47,22 +64,34 @@ class _ProjectFormPageState extends State<ProjectFormPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text('Judul: ${project.title}'),
+                Text('Slug: ${project.slug}'),
+                if (project.role.isNotEmpty) Text('Role: ${project.role}'),
                 Text('Deskripsi: ${project.description}'),
-                Text('Tech Stack: ${project.techStack}'),
-                Text('Tautan: ${project.projectUrl}'),
-                if (project.projectImageUrl.isNotEmpty)
-                  Text('Gambar: ${project.projectImageUrl}'),
+                if (project.projectUrl.isNotEmpty)
+                  Text('Tautan: ${project.projectUrl}'),
+                if (project.thumbnail.isNotEmpty)
+                  Text('Thumbnail: ${project.thumbnail}'),
               ],
             ),
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('OK'),
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Tutup'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Lihat Daftar'),
             ),
           ],
         );
       },
+    );
+    if (!mounted || goToList != true) {
+      return;
+    }
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(builder: (context) => const ProjectListScreen()),
     );
   }
 
@@ -87,11 +116,13 @@ class _ProjectFormPageState extends State<ProjectFormPage> {
 
     try {
       final project = Project(
-        title: _title.trim(),
-        description: _description.trim(),
-        techStack: _techStack.trim(),
-        projectUrl: _projectUrl.trim(),
-        projectImageUrl: _projectImageUrl.trim(),
+        title: _titleController.text.trim(),
+        slug: _slugController.text.trim(),
+        role: _roleController.text.trim(),
+        description: _descriptionController.text.trim(),
+        thumbnail: _thumbnailController.text.trim(),
+        projectUrl: _projectUrlController.text.trim(),
+        isFeatured: _isFeatured,
       );
       final created = await context.read<ApiClient>().createProject(
         project,
@@ -159,14 +190,13 @@ class _ProjectFormPageState extends State<ProjectFormPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 TextFormField(
+                  controller: _titleController,
                   decoration: InputDecoration(
                     hintText: "Nama proyek",
                     labelText: "Title",
                     border: border,
                   ),
-                  onChanged: (String? value) {
-                    _title = value ?? "";
-                  },
+                  onChanged: _onTitleChanged,
                   validator: (String? value) => validateRequired(
                     value,
                     label: "Judul proyek",
@@ -176,15 +206,43 @@ class _ProjectFormPageState extends State<ProjectFormPage> {
                 ),
                 const SizedBox(height: 16.0),
                 TextFormField(
+                  controller: _slugController,
+                  decoration: InputDecoration(
+                    hintText: "contoh-slug",
+                    labelText: "Slug",
+                    helperText: "Otomatis dari judul, bisa diubah.",
+                    border: border,
+                  ),
+                  onChanged: (_) {
+                    _slugEdited = true;
+                  },
+                  validator: (String? value) => validateSlug(value),
+                ),
+                const SizedBox(height: 16.0),
+                TextFormField(
+                  controller: _roleController,
+                  decoration: InputDecoration(
+                    hintText: "Contoh: Frontend Developer (opsional)",
+                    labelText: "Role",
+                    border: border,
+                  ),
+                  validator: (String? value) {
+                    final text = value?.trim() ?? '';
+                    if (text.length > 150) {
+                      return 'Role maksimal 150 karakter!';
+                    }
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 16.0),
+                TextFormField(
+                  controller: _descriptionController,
                   maxLines: 5,
                   decoration: InputDecoration(
                     hintText: "Deskripsi proyek",
                     labelText: "Description",
                     border: border,
                   ),
-                  onChanged: (String? value) {
-                    _description = value ?? "";
-                  },
                   validator: (String? value) => validateRequired(
                     value,
                     label: "Deskripsi proyek",
@@ -194,49 +252,43 @@ class _ProjectFormPageState extends State<ProjectFormPage> {
                 ),
                 const SizedBox(height: 16.0),
                 TextFormField(
-                  decoration: InputDecoration(
-                    hintText: "Contoh: Flutter, Django, Figma",
-                    labelText: "Tech Stack",
-                    border: border,
-                  ),
-                  onChanged: (String? value) {
-                    _techStack = value ?? "";
-                  },
-                  validator: (String? value) => validateRequired(
-                    value,
-                    label: "Tech stack",
-                    minLength: 2,
-                    maxLength: 100,
-                  ),
-                ),
-                const SizedBox(height: 16.0),
-                TextFormField(
-                  keyboardType: TextInputType.url,
-                  decoration: InputDecoration(
-                    hintText: "https://contoh.com",
-                    labelText: "Project URL",
-                    border: border,
-                  ),
-                  onChanged: (String? value) {
-                    _projectUrl = value ?? "";
-                  },
-                  validator: _validateProjectUrl,
-                ),
-                const SizedBox(height: 16.0),
-                TextFormField(
+                  controller: _thumbnailController,
                   keyboardType: TextInputType.url,
                   decoration: InputDecoration(
                     hintText: "https://contoh.com/gambar.png (opsional)",
-                    labelText: "Project Image URL (Optional)",
+                    labelText: "Thumbnail URL",
                     border: border,
                   ),
-                  onChanged: (String? value) {
-                    _projectImageUrl = value ?? "";
-                  },
                   validator: (String? value) =>
-                      validateOptionalUrl(value, label: "Project image URL"),
+                      validateOptionalUrl(value, label: "Thumbnail"),
                 ),
-                const SizedBox(height: 24.0),
+                const SizedBox(height: 16.0),
+                TextFormField(
+                  controller: _projectUrlController,
+                  keyboardType: TextInputType.url,
+                  decoration: InputDecoration(
+                    hintText: "https://contoh.com (opsional)",
+                    labelText: "Project URL",
+                    border: border,
+                  ),
+                  validator: (String? value) =>
+                      validateOptionalUrl(value, label: "Project URL"),
+                ),
+                const SizedBox(height: 8.0),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Featured'),
+                  subtitle: const Text(
+                    'Tampilkan proyek ini sebagai unggulan.',
+                  ),
+                  value: _isFeatured,
+                  onChanged: (value) {
+                    setState(() {
+                      _isFeatured = value;
+                    });
+                  },
+                ),
+                const SizedBox(height: 16.0),
                 SizedBox(
                   width: double.infinity,
                   child: ElevatedButton(

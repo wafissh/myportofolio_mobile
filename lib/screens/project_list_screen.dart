@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import 'package:myportofolio_mobile/models/project.dart';
 import 'package:myportofolio_mobile/screens/project_detail_screen.dart';
 import 'package:myportofolio_mobile/services/api_client.dart';
+import 'package:myportofolio_mobile/utils/media_url.dart';
 import 'package:myportofolio_mobile/widgets/left_drawer.dart';
 
 class ProjectListScreen extends StatefulWidget {
@@ -30,8 +31,31 @@ class _ProjectListScreenState extends State<ProjectListScreen> {
     await future;
   }
 
+  Widget _thumbnail(BuildContext context, Project project, String baseUrl) {
+    final raw = project.thumbnail.isNotEmpty
+        ? project.thumbnail
+        : project.thumbnailUrl;
+    final url = resolveMediaUrl(raw, baseUrl);
+    if (url.isEmpty) {
+      return const Icon(Icons.folder_outlined);
+    }
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(8),
+      child: Image.network(
+        url,
+        width: 48,
+        height: 48,
+        fit: BoxFit.cover,
+        errorBuilder: (context, error, stackTrace) =>
+            const Icon(Icons.folder_outlined),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final apiClient = context.read<ApiClient>();
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('Achievements: Projects'),
@@ -91,14 +115,21 @@ class _ProjectListScreenState extends State<ProjectListScreen> {
               itemCount: projects.length,
               itemBuilder: (context, index) {
                 final project = projects[index];
+                final tech = project.techStackNames.join(', ');
                 return Card(
                   child: ListTile(
-                    leading: const Icon(Icons.folder_outlined),
+                    leading: _thumbnail(context, project, apiClient.baseUrl),
                     title: Text(project.title),
                     subtitle: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(project.techStack),
+                        if (project.role.isNotEmpty)
+                          Text(
+                            project.role,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        if (tech.isNotEmpty) Text(tech),
                         const SizedBox(height: 4),
                         Text(
                           project.description,
@@ -107,6 +138,9 @@ class _ProjectListScreenState extends State<ProjectListScreen> {
                         ),
                       ],
                     ),
+                    trailing: project.isFeatured
+                        ? const Icon(Icons.star, color: Colors.amber)
+                        : null,
                     isThreeLine: true,
                     onTap: () {
                       Navigator.push(

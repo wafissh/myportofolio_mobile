@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 import 'package:myportofolio_mobile/config.dart';
+import 'package:myportofolio_mobile/models/education.dart';
 import 'package:myportofolio_mobile/models/project.dart';
 
 /// Exception thrown when an API request returns a non-2xx status code.
@@ -54,6 +55,32 @@ class ApiClient {
     _ensureSuccess(response);
     final decoded = jsonDecode(_decodeBody(response)) as Map<String, dynamic>;
     return Project.fromJson(decoded);
+  }
+
+  Future<List<Education>> getEducations() async {
+    final response = await _client.get(
+      _uri('/api/v1/educations/'),
+      headers: const {'Accept': 'application/json'},
+    );
+    _ensureSuccess(response);
+    final decoded = jsonDecode(_decodeBody(response)) as List<dynamic>;
+    return decoded
+        .map((item) => Education.fromJson(item as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<Education> createEducation(
+    Education education, {
+    required String token,
+  }) async {
+    final response = await _client.post(
+      _uri('/api/v1/educations/'),
+      headers: {..._jsonHeaders, 'Authorization': 'Token $token'},
+      body: jsonEncode(education.toJson()),
+    );
+    _ensureSuccess(response);
+    final decoded = jsonDecode(_decodeBody(response)) as Map<String, dynamic>;
+    return Education.fromJson(decoded);
   }
 
   Future<String> obtainToken(String username, String password) async {

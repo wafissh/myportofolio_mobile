@@ -1,6 +1,13 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
 
+import 'package:myportofolio_mobile/models/education.dart';
+import 'package:myportofolio_mobile/screens/education_list_screen.dart';
+import 'package:myportofolio_mobile/services/api_client.dart';
+import 'package:myportofolio_mobile/services/auth_state.dart';
+import 'package:myportofolio_mobile/utils/date_format.dart';
 import 'package:myportofolio_mobile/utils/validators.dart';
+import 'package:myportofolio_mobile/widgets/auth_guard.dart';
 import 'package:myportofolio_mobile/widgets/left_drawer.dart';
 
 class EducationFormPage extends StatefulWidget {
@@ -12,45 +19,33 @@ class EducationFormPage extends StatefulWidget {
 
 class _EducationFormPageState extends State<EducationFormPage> {
   final _formKey = GlobalKey<FormState>();
-  final _tanggalMulaiController = TextEditingController();
-  final _tanggalSelesaiController = TextEditingController();
+  final _titleController = TextEditingController();
+  final _locationController = TextEditingController();
+  final _startedController = TextEditingController();
+  final _endedController = TextEditingController();
 
-  String _namaInstitusi = "";
-  String _jenjang = "S1";
-  String _jurusan = "";
-  String _website = "";
-  DateTime? _tanggalMulai;
-  DateTime? _tanggalSelesai;
-
-  final List<String> _jenjangOptions = [
-    'SMA/SMK',
-    'D3',
-    'D4',
-    'S1',
-    'S2',
-    'S3',
-    'Bootcamp',
-    'Lainnya',
-  ];
+  DateTime? _startedAt;
+  DateTime? _endedAt;
+  bool _isOngoing = false;
+  bool _isSubmitting = false;
 
   @override
   void dispose() {
-    _tanggalMulaiController.dispose();
-    _tanggalSelesaiController.dispose();
+    _titleController.dispose();
+    _locationController.dispose();
+    _startedController.dispose();
+    _endedController.dispose();
     super.dispose();
   }
 
-  String _formatDate(DateTime date) {
-    final day = date.day.toString().padLeft(2, '0');
-    final month = date.month.toString().padLeft(2, '0');
-    return '$day-$month-${date.year}';
-  }
+  DateTime _asUtc(DateTime date) =>
+      DateTime.utc(date.year, date.month, date.day);
 
-  Future<void> _pickTanggalMulai() async {
+  Future<void> _pickStartedAt() async {
     final now = DateTime.now();
     final picked = await showDatePicker(
       context: context,
-      initialDate: _tanggalMulai ?? DateTime(now.year - 4),
+      initialDate: _startedAt ?? DateTime(now.year - 4),
       firstDate: DateTime(1950),
       lastDate: DateTime(now.year + 10),
     );
@@ -58,31 +53,34 @@ class _EducationFormPageState extends State<EducationFormPage> {
       return;
     }
     setState(() {
-      _tanggalMulai = picked;
-      _tanggalMulaiController.text = _formatDate(picked);
+      _startedAt = _asUtc(picked);
+      _startedController.text = formatDate(picked);
+      if (_endedAt != null && _endedAt!.isBefore(_startedAt!)) {
+        _endedAt = null;
+        _endedController.clear();
+      }
     });
   }
 
-  Future<void> _pickTanggalSelesai() async {
+  Future<void> _pickEndedAt() async {
     final now = DateTime.now();
-    final batasAwal = _tanggalMulai ?? DateTime(1950);
     final picked = await showDatePicker(
       context: context,
-      initialDate: _tanggalSelesai ?? _tanggalMulai ?? now,
-      firstDate: batasAwal,
+      initialDate: _endedAt ?? _startedAt ?? now,
+      firstDate: _startedAt ?? DateTime(1950),
       lastDate: DateTime(now.year + 10),
     );
     if (picked == null || !mounted) {
       return;
     }
     setState(() {
-      _tanggalSelesai = picked;
-      _tanggalSelesaiController.text = _formatDate(picked);
+      _endedAt = _asUtc(picked);
+      _endedController.text = formatDate(picked);
     });
   }
 
-  void _showSummary(BuildContext context) {
-    showDialog(
+  Future<void> _showSuccessDialog(Education education) async {
+    final goToList = await showDialog<bool>(
       context: context,
       builder: (dialogContext) {
         return AlertDialog(
@@ -91,24 +89,109 @@ class _EducationFormPageState extends State<EducationFormPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Nama Institusi: $_namaInstitusi'),
-                Text('Jenjang: $_jenjang'),
-                Text('Jurusan: $_jurusan'),
-                Text('Tanggal Mulai: ${_formatDate(_tanggalMulai!)}'),
-                Text('Tanggal Selesai: ${_formatDate(_tanggalSelesai!)}'),
-                Text('Website: ${_website.trim().isEmpty ? '-' : _website}'),
+                Text('Judul: ${education.title}'),
+                Text('Lokasi: ${education.educationLoc}'),
+                Text(
+                  'Periode: ${formatDateRange(education.startedAt, education.endedAt)}',
+                ),
+                Text(
+                  'Status: ${education.isOngoing ? 'Masih berlangsung' : 'Selesai'}',
+                ),
               ],
             ),
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('OK'),
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Tutup'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Lihat Daftar'),
             ),
           ],
         );
       },
     );
+    if (!mounted || goToList != true) {
+      return;
+    }
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(builder: (context) => const EducationListScreen()),
+    );
+  }
+
+  Future<void> _submit() async {
+    if (!_formKey.currentState!.validate()) {
+      return;
+    }
+    final loggedIn = await ensureLoggedIn(context);
+    if (!mounted || !loggedIn) {
+      return;
+    }
+
+    final authState = context.read<AuthState>();
+    final token = authState.token;
+    if (token == null) {
+      return;
+    }
+
+    setState(() {
+      _isSubmitting = true;
+    });
+
+    try {
+      final education = Education(
+        title: _titleController.text.trim(),
+        startedAt: _startedAt!,
+        endedAt: _isOngoing ? null : _endedAt,
+        educationLoc: _locationController.text.trim(),
+      );
+      final created = await context.read<ApiClient>().createEducation(
+        education,
+        token: token,
+      );
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _isSubmitting = false;
+      });
+      await _showSuccessDialog(created);
+    } on ApiException catch (error) {
+      if (!mounted) {
+        return;
+      }
+      if (error.statusCode == 401) {
+        await authState.logout();
+        if (!mounted) {
+          return;
+        }
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Sesi berakhir. Silakan login kembali.'),
+          ),
+        );
+        setState(() {
+          _isSubmitting = false;
+        });
+        await ensureLoggedIn(context);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Gagal menambahkan pendidikan (${error.statusCode}).',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isSubmitting = false;
+        });
+      }
+    }
   }
 
   @override
@@ -132,68 +215,38 @@ class _EducationFormPageState extends State<EducationFormPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 TextFormField(
+                  controller: _titleController,
                   decoration: InputDecoration(
-                    hintText: "Contoh: Universitas Indonesia",
-                    labelText: "Nama Institusi",
+                    hintText:
+                        "Contoh: S1 Sistem Informasi Universitas Indonesia",
+                    labelText: "Title",
                     border: border,
                   ),
-                  onChanged: (String? value) {
-                    _namaInstitusi = value ?? "";
-                  },
                   validator: (String? value) => validateRequired(
                     value,
-                    label: "Nama institusi",
+                    label: "Judul pendidikan",
                     minLength: 3,
-                    maxLength: 100,
-                  ),
-                ),
-                const SizedBox(height: 16.0),
-                DropdownButtonFormField<String>(
-                  decoration: InputDecoration(
-                    labelText: "Jenjang / Gelar",
-                    border: border,
-                  ),
-                  initialValue: _jenjang,
-                  items: _jenjangOptions
-                      .map(
-                        (jenjang) => DropdownMenuItem(
-                          value: jenjang,
-                          child: Text(jenjang),
-                        ),
-                      )
-                      .toList(),
-                  onChanged: (String? newValue) {
-                    setState(() {
-                      _jenjang = newValue ?? "S1";
-                    });
-                  },
-                  validator: (String? value) {
-                    if (value == null || value.trim().isEmpty) {
-                      return "Jenjang tidak boleh kosong!";
-                    }
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 16.0),
-                TextFormField(
-                  decoration: InputDecoration(
-                    hintText: "Contoh: Ilmu Komputer",
-                    labelText: "Jurusan / Program Studi",
-                    border: border,
-                  ),
-                  onChanged: (String? value) {
-                    _jurusan = value ?? "";
-                  },
-                  validator: (String? value) => validateRequired(
-                    value,
-                    label: "Jurusan",
-                    minLength: 3,
-                    maxLength: 100,
+                    maxLength: 255,
                   ),
                 ),
                 const SizedBox(height: 16.0),
                 TextFormField(
-                  controller: _tanggalMulaiController,
+                  controller: _locationController,
+                  decoration: InputDecoration(
+                    hintText: "Contoh: Depok, Jawa Barat",
+                    labelText: "Education Location",
+                    border: border,
+                  ),
+                  validator: (String? value) => validateRequired(
+                    value,
+                    label: "Lokasi pendidikan",
+                    minLength: 3,
+                    maxLength: 255,
+                  ),
+                ),
+                const SizedBox(height: 16.0),
+                TextFormField(
+                  controller: _startedController,
                   readOnly: true,
                   decoration: InputDecoration(
                     hintText: "Pilih tanggal mulai",
@@ -201,9 +254,9 @@ class _EducationFormPageState extends State<EducationFormPage> {
                     border: border,
                     suffixIcon: const Icon(Icons.calendar_today_outlined),
                   ),
-                  onTap: _pickTanggalMulai,
+                  onTap: _pickStartedAt,
                   validator: (String? value) {
-                    if (_tanggalMulai == null) {
+                    if (_startedAt == null) {
                       return "Tanggal mulai wajib diisi!";
                     }
                     return null;
@@ -211,41 +264,49 @@ class _EducationFormPageState extends State<EducationFormPage> {
                 ),
                 const SizedBox(height: 16.0),
                 TextFormField(
-                  controller: _tanggalSelesaiController,
+                  controller: _endedController,
                   readOnly: true,
+                  enabled: !_isOngoing,
                   decoration: InputDecoration(
-                    hintText: "Pilih tanggal selesai",
+                    hintText: _isOngoing
+                        ? "Masih berlangsung"
+                        : "Pilih tanggal selesai",
                     labelText: "Tanggal Selesai",
                     border: border,
                     suffixIcon: const Icon(Icons.calendar_today_outlined),
                   ),
-                  onTap: _pickTanggalSelesai,
+                  onTap: _pickEndedAt,
                   validator: (String? value) {
-                    if (_tanggalSelesai == null) {
+                    if (_isOngoing) {
+                      return null;
+                    }
+                    if (_endedAt == null) {
                       return "Tanggal selesai wajib diisi!";
                     }
-                    if (_tanggalMulai != null &&
-                        _tanggalSelesai!.isBefore(_tanggalMulai!)) {
+                    if (_startedAt != null && _endedAt!.isBefore(_startedAt!)) {
                       return "Tanggal selesai tidak boleh sebelum tanggal mulai!";
                     }
                     return null;
                   },
                 ),
-                const SizedBox(height: 16.0),
-                TextFormField(
-                  keyboardType: TextInputType.url,
-                  decoration: InputDecoration(
-                    hintText: "https://kampus.ac.id (opsional)",
-                    labelText: "Website Institusi",
-                    border: border,
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Masih berlangsung'),
+                  subtitle: const Text(
+                    'Aktifkan jika pendidikan ini belum selesai.',
                   ),
-                  onChanged: (String? value) {
-                    _website = value ?? "";
+                  value: _isOngoing,
+                  onChanged: (value) {
+                    setState(() {
+                      _isOngoing = value;
+                      if (value) {
+                        _endedAt = null;
+                        _endedController.clear();
+                      }
+                    });
                   },
-                  validator: (String? value) =>
-                      validateOptionalUrl(value, label: "Website institusi"),
                 ),
-                const SizedBox(height: 24.0),
+                const SizedBox(height: 16.0),
                 SizedBox(
                   width: double.infinity,
                   child: ElevatedButton(
@@ -254,12 +315,14 @@ class _EducationFormPageState extends State<EducationFormPage> {
                       foregroundColor: Colors.white,
                       padding: const EdgeInsets.symmetric(vertical: 14.0),
                     ),
-                    onPressed: () {
-                      if (_formKey.currentState!.validate()) {
-                        _showSummary(context);
-                      }
-                    },
-                    child: const Text("Simpan"),
+                    onPressed: _isSubmitting ? null : _submit,
+                    child: _isSubmitting
+                        ? const SizedBox(
+                            height: 20,
+                            width: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Text("Save"),
                   ),
                 ),
                 const SizedBox(height: 16.0),

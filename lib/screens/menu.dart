@@ -17,8 +17,13 @@ class MyHomePage extends StatelessWidget {
     final isLoggedIn = context.watch<AuthState>().isLoggedIn;
     final items = <ItemHomepage>[
       ItemHomepage("Lihat Proyek", Icons.folder, Colors.blue.shade600),
+      ItemHomepage("Lihat Pendidikan", Icons.school, Colors.purple.shade600),
       ItemHomepage("Tambah Proyek", Icons.add_circle, Colors.green.shade600),
-      ItemHomepage("Tambah Pendidikan", Icons.school, Colors.orange.shade700),
+      ItemHomepage(
+        "Tambah Pendidikan",
+        Icons.school_outlined,
+        Colors.orange.shade700,
+      ),
       if (isLoggedIn)
         ItemHomepage("Logout", Icons.logout, Colors.red.shade600)
       else

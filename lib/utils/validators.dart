@@ -17,6 +17,23 @@ String? validateRequired(
   return null;
 }
 
+String? validateSlug(String? value, {String label = 'Slug'}) {
+  final required = validateRequired(
+    value,
+    label: label,
+    minLength: 3,
+    maxLength: 50,
+  );
+  if (required != null) {
+    return required;
+  }
+  final text = value!.trim();
+  if (!RegExp(r'^[a-z0-9]+(?:-[a-z0-9]+)*$').hasMatch(text)) {
+    return '$label hanya boleh huruf kecil, angka, dan tanda hubung!';
+  }
+  return null;
+}
+
 String? validateOptionalUrl(String? value, {String label = 'Tautan'}) {
   final text = value?.trim() ?? '';
   if (text.isEmpty) {

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import 'package:myportofolio_mobile/screens/education_form.dart';
+import 'package:myportofolio_mobile/screens/education_list_screen.dart';
 import 'package:myportofolio_mobile/screens/login_screen.dart';
 import 'package:myportofolio_mobile/screens/menu.dart';
 import 'package:myportofolio_mobile/screens/project_form.dart';
@@ -21,6 +22,18 @@ class LeftDrawer extends StatelessWidget {
     navigator.pop();
     navigator.push(
       MaterialPageRoute(builder: (context) => const ProjectFormPage()),
+    );
+  }
+
+  Future<void> _openAddEducation(BuildContext context) async {
+    final navigator = Navigator.of(context);
+    final loggedIn = await ensureLoggedIn(context);
+    if (!context.mounted || !loggedIn) {
+      return;
+    }
+    navigator.pop();
+    navigator.push(
+      MaterialPageRoute(builder: (context) => const EducationFormPage()),
     );
   }
 
@@ -97,6 +110,19 @@ class LeftDrawer extends StatelessWidget {
             },
           ),
           ListTile(
+            leading: const Icon(Icons.school_outlined),
+            title: const Text('Educations'),
+            onTap: () {
+              Navigator.pop(context);
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (context) => const EducationListScreen(),
+                ),
+              );
+            },
+          ),
+          ListTile(
             leading: const Icon(Icons.add_circle_outline),
             title: const Text('Add Project'),
             onTap: () => _openAddProject(context),
@@ -104,15 +130,7 @@ class LeftDrawer extends StatelessWidget {
           ListTile(
             leading: const Icon(Icons.school_outlined),
             title: const Text('Add Education'),
-            onTap: () {
-              Navigator.pop(context);
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (context) => const EducationFormPage(),
-                ),
-              );
-            },
+            onTap: () => _openAddEducation(context),
           ),
           if (isLoggedIn)
             ListTile(

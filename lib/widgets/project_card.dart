@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import 'package:myportofolio_mobile/screens/education_form.dart';
+import 'package:myportofolio_mobile/screens/education_list_screen.dart';
 import 'package:myportofolio_mobile/screens/login_screen.dart';
 import 'package:myportofolio_mobile/screens/menu.dart';
 import 'package:myportofolio_mobile/screens/project_form.dart';
@@ -22,6 +23,13 @@ class ItemCard extends StatelessWidget {
       );
       return;
     }
+    if (item.name == "Lihat Pendidikan") {
+      Navigator.push(
+        context,
+        MaterialPageRoute(builder: (context) => const EducationListScreen()),
+      );
+      return;
+    }
     if (item.name == "Tambah Proyek") {
       final loggedIn = await ensureLoggedIn(context);
       if (!context.mounted || !loggedIn) {
@@ -34,6 +42,10 @@ class ItemCard extends StatelessWidget {
       return;
     }
     if (item.name == "Tambah Pendidikan") {
+      final loggedIn = await ensureLoggedIn(context);
+      if (!context.mounted || !loggedIn) {
+        return;
+      }
       Navigator.push(
         context,
         MaterialPageRoute(builder: (context) => const EducationFormPage()),
